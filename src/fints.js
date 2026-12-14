@@ -74,11 +74,17 @@ export class FinTSHandler {
 
         this.#selectTanMethod();
 
-        await this.#processRespone(
-            await this.client.synchronize(),
-            ref => this.client.synchronizeWithTan(ref),
-            'Login'
-        );
+        if (this.tanMethod || !this.client.config.bankingInformation.upd?.bankAccounts) {
+            await this.#processRespone(
+                await this.client.synchronize(),
+                ref => this.client.synchronizeWithTan(ref),
+                'Login'
+            );
+        }
+
+        if (!Array.isArray(this.client.config.bankingInformation.upd?.bankAccounts)) {
+            throw new Error(`No FinTS account information returned for ${this.bankAbr}`);
+        }
 
         this.bankName = this.getBank();
 
@@ -90,17 +96,18 @@ export class FinTSHandler {
     }
 
     #selectTanMethod() {
-        const methods = this.client.config.availableTanMethods;
-        if (!methods?.length) {
-            throw new Error('Bank did not provide any TAN methods');
-        }
+        const methods = this.client.config.availableTanMethods ?? [];
 
         const method = methods.find(
             method => method.isDecoupled === true
         );
 
         if (!method) {
-            throw new Error('No decoupled TAN method available');
+            this.tanMethod = null;
+
+            log.info(`${this.bankAbr}: No decoupled TAN method available, continuing without selectong one`);
+
+            return;
         }
 
         this.tanMethod = method;
@@ -132,6 +139,12 @@ export class FinTSHandler {
         }
 
         if (response.requiresTan) {
+            const method = this.client.config.selectedTanMethod ?? this.tanMethod;
+
+            if (method?.isDecoupled !== true) {
+                throw new Error(`${this.bankAbr} required TAN approval for ${reason}, but no supported decouped TAN method is selected`);
+            }
+
             response = await this.#handleDecoupledTan(response, withTan, reason);
         }
 
